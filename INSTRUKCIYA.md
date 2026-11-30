@@ -1,194 +1,271 @@
-# Запуск и проверка заданий
+# Ручной запуск и проверка заданий
 
-## Запуск
+## Подготовка и запуск Nginx — один раз
 
-```bash
-cd ~/nginx
-bash start.sh
-```
-
-## Команды для проверок
+Папка на сервере — `~/nginx`. Если старый Nginx ещё работает, сначала останови его со старым конфигом.
 
 ```bash
 cd ~/nginx
-c()    { curl --noproxy '*' --cacert conf/lab-server.crt -sS "$@"; }
-sad()  { c --resolve sad.local:13141:127.0.0.1 "https://sad.local:13141$1" "${@:2}"; }
-help_site() { c --resolve help.local:13141:127.0.0.1 "https://help.local:13141$1" "${@:2}"; }
-exam() { c "https://127.0.0.1:13142$1" "${@:2}"; }
-dj()   { c "https://127.0.0.1:13140$1" "${@:2}"; }
+mkdir -p logs temp www/site1/{html,images,api,profile} www/site2/html
 ```
+
+Если учебный сертификат ещё не создан, выполни:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+  -keyout conf/lab-server.key -out conf/lab-server.crt \
+  -subj '/C=RU/O=Student Lab/CN=Elena Penzeva' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+```
+
+```bash
+nginx -p ~/nginx/ -c conf/nginx.conf -t
+nginx -p ~/nginx/ -c conf/nginx.conf
+```
+
+Для коротких проверок ниже используется `curl -k`. Проверка доверия к сертификату есть в задании 07.10.
 
 ## 16.09 — виртуальные хосты
 
-```bash
-sad /; echo
-help_site /; echo
-c https://127.0.0.1:13141/; echo
-```
-
-Первый ответ — `I wanna cry and sleep`. Второй и третий — `I neeed heelp my lord`, так как `help.local` также настроен как хост по умолчанию.
-
-### 22.09 — страницы и заголовки
+Папка — `~/nginx`. После запуска Nginx:
 
 ```bash
-sad /image/ -i
-sad /images/ -i
-sad /api/ -i
-sad /profile/ -i
+curl -k https://127.0.0.1:13141/ -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/ -H 'Host: help.local'
+curl -k https://127.0.0.1:13141/
 ```
 
-Галерея отдаёт `Our gallery`, `X-Location: images` и `Cache-Control: public, immutable`. У API ищи `It's API boy`, `X-API-Version`, `X-Location: api` и `no-store`. У профиля — `My profile`, `X-Location: /profile/index.html`, `Say-My-Name: Penzeva` и `private`.
+Первый ответ — `I wanna cry and sleep`. Два других — `I neeed heelp my lord`.
 
-### 24.09 — регулярные выражения
+## 22.09 — страницы и заголовки
+
+Папка — `~/nginx`. Достаточно запущенного Nginx.
 
 ```bash
-for path in /archive/2023/12 /archive/1999/04 /users/Elena_14 /img_0AbC1234.jpg /api/v99/test; do
-    sad "$path"; echo
-done
-sad /archive/2023/13; echo
+curl -ki https://127.0.0.1:13141/image/ -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/api/ -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/profile/ -H 'Host: sad.local'
 ```
 
-Первые пять запросов возвращают текст с `path matched`. Последний попадает на обычную HTML-страницу, потому что месяц 13 не подходит под регулярное выражение.
+В ответах ищи `public, immutable`, `no-store` и `private` соответственно.
 
-### 01.10 — проксирование путей и заголовков
+## 24.09 — регулярки
+
+Папка — `~/nginx`. Достаточно запущенного Nginx.
 
 ```bash
-sad /api/whoami; echo
-sad /images/logo.png -i
-sad /whoami; echo
-sad /example; echo
+curl -k https://127.0.0.1:13141/archive/2023/12 -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/users/Elena_14 -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/img_0AbC1234.jpg -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/api/v99/test -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/archive/2023/13 -H 'Host: sad.local'
 ```
 
-У `/api/whoami` бэкенд получит путь `/whoami`. В JSON проверь `x_student_id: penzeva_ev`. У картинки проверь `Content-Type: image/svg+xml` и публичный `Cache-Control`. Прямой `/whoami` сохраняет путь и показывает переданные заголовки в `yourHeaders`. Для `/example` Nginx отдаёт HTML сам.
+Первые четыре запроса возвращают `path matched`, последний — обычную HTML-страницу.
 
-### 06.10 — балансировка least_conn
+## Ручной запуск Django — перед 01.10, 06.10, 08.10 и 20.10
+
+Сначала из `~/nginx` один раз создай окружение и ключ Django. Если ключ уже есть, пропусти строку с `openssl rand`.
 
 ```bash
-for i in $(seq 1 90); do sad /load/; echo; done | sort | uniq -c
+cd ~/nginx
+python3 -m venv .venv
+.venv/bin/pip install -r django/requirements.txt
+umask 077
+openssl rand -hex 32 > conf/lab-django.key
 ```
 
-В итоговой конфигурации ожидай примерно 75 ответов от `13144` и 15 от `13146`. Порт `13145` — резервный. Для демонстрации первой части убери слово `backup` у `13145` в блоке `upstream lesson_backends`, перезагрузи Nginx и повтори цикл. С тремя доступными серверами ориентир по весам 5:3:1 — 50, 30 и 10 ответов. После проверки верни `backup` и снова перезагрузи Nginx.
-
-### 07.10 — TLS-сертификат
+Запусти основной бэкенд из `~/nginx/django/backend`. Оставь эту SSH-сессию открытой.
 
 ```bash
-openssl x509 -in conf/lab-server.crt -noout -subject -dates -ext subjectAltName
-sad / -i
+cd ~/nginx/django/backend
+~/nginx/.venv/bin/gunicorn -b 127.0.0.1:13143 -k uvicorn_worker.UvicornWorker backend.asgi:application
 ```
 
-В сертификате видны страна, организация, имя, даты и SAN. Запрос проходит с проверкой сертификата через `--cacert`.
-
-### 08.10 — кэш, gzip, AIO и keep-alive
+В другой SSH-сессии проверь бэкенд:
 
 ```bash
-stamp=$(date +%s)
-for path in "/api/whoami?demo=$stamp" "/api/missing?demo=$stamp"; do
-    exam "$path" -i
-    exam "$path" -i
-done
-exam /api/ -D - -o /dev/null -H 'Accept-Encoding: gzip'
-grep -nE 'proxy_cache_valid|proxy_no_cache|500|gzip_comp_level|aio threads|keepalive_' conf/nginx.conf
+curl http://127.0.0.1:13143/
 ```
 
-Для каждого адреса ожидай `X-Cache-Status: MISS`, затем `HIT`. Ответы `200` кэшируются на 5 минут, `404` — на 30 секунд. Для `500` проверь директивы в конфиге. У учебного бэкенда нет маршрута, который специально возвращает `500`. У запроса с gzip проверь `Content-Encoding: gzip`. В конфиге также видны уровень сжатия 5, `aio threads`, тайм-аут 120 секунд и лимит 500 запросов на соединение.
+В ответе должно быть `Hello everyone`.
 
-### 13.10 — редиректы, rewrite и боты
+## 01.10 — проксирование
+
+Папка — `~/nginx`. Нужны Nginx и основной бэкенд на `13143`.
 
 ```bash
-sad /product/123 -i
-sad /promo/summer -i
-sad /api/users/123 -i
-sad /landing -i -A Googlebot
-sad /landing -i
+curl -k https://127.0.0.1:13141/api/whoami -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/images/logo.png -H 'Host: sad.local'
+curl -k https://127.0.0.1:13141/whoami -H 'Host: sad.local'
 ```
 
-Первый запрос отдаёт `301` на `/catalog/product/123`, второй — `302` на `https://promo.example.com/summer`. Третий возвращает `Всё хорошо` через внутренний rewrite. Для Googlebot ожидай `403`, для обычного клиента — `200`. Аналогично можно проверить `YandexBot` и `AhrefsBot`.
+В первом ответе ищи `/whoami` и `penzeva_ev`. Во втором — `image/svg+xml`. В третьем — `yourHeaders`.
 
-### 20.10 — два проекта Django через Gunicorn
+## 06.10 — балансировка
+
+Папка для запуска — `~/nginx/django/backend`. Открой три SSH-сессии, выполни `cd ~/nginx/django/backend` в каждой и запусти по одной команде:
 
 ```bash
-dj /; echo
-dj /me; echo
-.venv/bin/python django/backend/manage.py check
-.venv/bin/python django/frontend/manage.py check
+LAB_PORT=13144 ~/nginx/.venv/bin/gunicorn -b 127.0.0.1:13144 -k uvicorn_worker.UvicornWorker backend.asgi:application
+LAB_PORT=13145 ~/nginx/.venv/bin/gunicorn -b 127.0.0.1:13145 -k uvicorn_worker.UvicornWorker backend.asgi:application
+LAB_PORT=13146 ~/nginx/.venv/bin/gunicorn -b 127.0.0.1:13146 -k uvicorn_worker.UvicornWorker backend.asgi:application
 ```
 
-Фронтенд отдаёт `Hello everyone` и `Пензева`. Он получает эти данные от DRF-бэкенда через порт `13143`.
-
-Проверка Django Channels. В ответ должно прийти `Привет`:
+Папка для проверки — `~/nginx`. В отдельной SSH-сессии:
 
 ```bash
-.venv/bin/python - <<'PY'
-import ssl
-from websockets.sync.client import connect
-
-tls = ssl.create_default_context(cafile="conf/lab-server.crt")
-with connect("wss://127.0.0.1:13140/ws/", ssl=tls,
-             origin="https://127.0.0.1:13140", proxy=None) as ws:
-    ws.send("Привет")
-    print(ws.recv(timeout=5))
-PY
+for i in $(seq 1 90); do
+    curl -ks https://127.0.0.1:13141/load/ -H 'Host: sad.local'
+    echo
+done | sort | uniq -c
 ```
 
-### 29.10 — HTTPS и настройки безопасности Django
+Ожидай около 75 ответов от `13144` и 15 от `13146`. Порт `13145` резервный. Чтобы показать веса всех трёх серверов, временно убери `backup` у `13145` в блоке `lesson_backends` и повтори проверку. После демонстрации верни `backup`. После каждой правки выполни:
 
 ```bash
-dj / -i
-grep -nE 'ALLOWED_HOSTS|CSRF_TRUSTED_ORIGINS|SECURE_PROXY_SSL_HEADER|SECURE_CROSS_ORIGIN_OPENER_POLICY'     django/{frontend/frontend,backend/backend}/settings.py
+nginx -p ~/nginx/ -c conf/nginx.conf -t
+nginx -p ~/nginx/ -c conf/nginx.conf -s reload
 ```
 
-Проверь успешный HTTPS-ответ и заголовок `Cross-Origin-Opener-Policy: same-origin`. Команда показывает настройки разрешённых хостов и доверенных источников CSRF в обоих проектах.
+## 07.10 — сертификат
 
-
-## Полусеместровая
-
-### 1. Статика
+Папка — `~/nginx`. Сертификат создан при ручной подготовке Nginx.
 
 ```bash
-exam /; echo
+openssl x509 -in conf/lab-server.crt -noout -subject -dates
+curl --cacert conf/lab-server.crt https://127.0.0.1:13141/
 ```
 
-### 2. Прокси API
+Первая команда покажет имя и срок действия. Вторая должна вернуть страницу без ошибки сертификата.
+
+## 08.10 — кэш и gzip
+
+Папка — `~/nginx`. Нужны Nginx и основной бэкенд.
 
 ```bash
-exam /api/whoami; echo
+curl -ki 'https://127.0.0.1:13142/api/whoami?check=1'
+curl -ki 'https://127.0.0.1:13142/api/whoami?check=1'
+curl -ki 'https://127.0.0.1:13142/api/missing?check=1'
+curl -ki 'https://127.0.0.1:13142/api/missing?check=1'
+curl -ki --compressed https://127.0.0.1:13142/api/
 ```
+
+На новом адресе ищи `MISS`, затем `HIT`. Если адрес уже проверяла, замени `check=1` на новое число в обеих командах пары. У gzip ищи `Content-Encoding: gzip`. AIO, keep-alive и запрет кэшировать `500` смотри в `conf/nginx.conf`.
+
+## 13.10 — редиректы, rewrite и боты
+
+Папка — `~/nginx`. Достаточно запущенного Nginx.
+
+```bash
+curl -ki https://127.0.0.1:13141/product/123 -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/promo/summer -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/api/users/123 -H 'Host: sad.local'
+curl -ki https://127.0.0.1:13141/landing -H 'Host: sad.local' -A Googlebot
+```
+
+Ожидай `301`, `302`, текст `Всё хорошо` и `403` соответственно.
+
+## 20.10 — Django-фронтенд
+
+Папка для запуска — `~/nginx/django/frontend`. Основной бэкенд на `13143` должен работать. Открой отдельную SSH-сессию:
+
+```bash
+cd ~/nginx/django/frontend
+~/nginx/.venv/bin/gunicorn -b 127.0.0.1:13147 frontend.wsgi:application
+```
+
+Папка для проверки — `~/nginx`. В другом терминале:
+
+```bash
+curl -k https://127.0.0.1:13140/
+curl -k https://127.0.0.1:13140/me
+curl -ki --http1.1 --max-time 2 https://127.0.0.1:13140/ws/ \
+  -H 'Origin: https://127.0.0.1:13140' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='
+```
+
+Ожидай `Hello everyone`, `Пензева` и `101 Switching Protocols`. Последний `curl` закроет WebSocket по тайм-ауту.
+
+## 29.10 — HTTPS и настройки Django
+
+Папка — `~/nginx`. Нужны Nginx, фронтенд и основной бэкенд.
+
+```bash
+curl -i --cacert conf/lab-server.crt https://127.0.0.1:13140/
+grep -E 'ALLOWED_HOSTS|CSRF_TRUSTED_ORIGINS|SECURE_CROSS_ORIGIN_OPENER_POLICY' django/frontend/frontend/settings.py
+grep -E 'ALLOWED_HOSTS|CSRF_TRUSTED_ORIGINS|SECURE_CROSS_ORIGIN_OPENER_POLICY' django/backend/backend/settings.py
+```
+
+У HTTPS-ответа ищи `Cross-Origin-Opener-Policy: same-origin`.
+
+## Полусеместровая — 13142
+
+Папка — `~/nginx`. Запусти Nginx, основной бэкенд и три экземпляра из 06.10. Если файла Basic Auth ещё нет, создай его:
+
+```bash
+printf 'admin:%s\n' "$(openssl passwd -apr1 secret123)" > conf/lab-admin.htpasswd
+```
+
+### 1–2. Статика и прокси
+
+```bash
+curl -k https://127.0.0.1:13142/
+curl -k https://127.0.0.1:13142/api/whoami
+```
+
+Ожидай `Welcome to Exam` и JSON с путём `/api/whoami` и заголовками.
 
 ### 3. Балансировка
 
 ```bash
-for i in $(seq 1 90); do exam /load/; echo; done | sort | uniq -c
+for i in $(seq 1 90); do
+    curl -ks https://127.0.0.1:13142/load/
+    echo
+done | sort | uniq -c
 ```
+
+Ожидай по 45 ответов от `13144` и `13145`. Для проверки резерва нажми Ctrl+C в сессиях этих двух Gunicorn и повтори один запрос к `/load/`. Должен ответить `13146`. Затем запусти оба процесса снова командами из 06.10.
 
 ### 4. Кэш и gzip
 
-```bash
-stamp=$(date +%s)
-for path in "/api/whoami?demo=$stamp" "/api/missing?demo=$stamp"; do
-    exam "$path" -i
-    exam "$path" -i
-done
-exam /api/ -D - -o /dev/null -H 'Accept-Encoding: gzip'
-grep -nE 'proxy_cache_valid|proxy_no_cache|500|gzip_comp_level|aio threads|keepalive_' conf/nginx.conf
-```
+Повтори команды из 08.10.
 
 ### 5. Редирект, Basic Auth и лимит
 
 ```bash
-exam /old/ -i
-exam /new/; echo
-exam /admin/ -i
-exam /admin/ -i -u admin:secret123
+curl -ki https://127.0.0.1:13142/old/
+curl -k https://127.0.0.1:13142/new/
+curl -ki https://127.0.0.1:13142/admin/
+curl -ki -u admin:secret123 https://127.0.0.1:13142/admin/
+```
 
+Ожидай `301`, текст `You have reached the new page`, затем `401` и `200`.
+
+```bash
 for i in $(seq 1 25); do
-    exam /api/whoami -o /dev/null -w '%{http_code}\n' &
+    curl -ks -o /dev/null -w '%{http_code}\n' https://127.0.0.1:13142/api/whoami &
 done
 wait
 ```
 
-### 6. Сертификат
+Среди ответов должен появиться `429`.
+
+### 6. TLS и SAN
 
 ```bash
 openssl x509 -in conf/lab-server.crt -noout -dates -ext subjectAltName
-exam / -i
+curl --cacert conf/lab-server.crt https://127.0.0.1:13142/
 ```
+
+В SAN ищи `DNS:localhost` и `IP Address:127.0.0.1`.
+
+## Ручная остановка
+
+Папка — `~/nginx`.
+
+```bash
+nginx -p ~/nginx/ -c conf/nginx.conf -s quit
+```
+
+В каждой SSH-сессии с Gunicorn нажми Ctrl+C.
